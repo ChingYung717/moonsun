@@ -20,6 +20,7 @@ export class TimePanel {
   public readonly el: HTMLElement;
   private isFocused = false;
   private isDirty = false;
+  private focusoutTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(
     private state: AppState,
@@ -322,10 +323,18 @@ export class TimePanel {
 
     const dtContainer = this.el.querySelector('#dt-inputs')!;
     dtContainer.addEventListener('focusin', () => {
+      if (this.focusoutTimer !== null) {
+        clearTimeout(this.focusoutTimer);
+        this.focusoutTimer = null;
+      }
       this.isFocused = true;
     });
     dtContainer.addEventListener('focusout', () => {
-      setTimeout(() => {
+      if (this.focusoutTimer !== null) {
+        clearTimeout(this.focusoutTimer);
+      }
+      this.focusoutTimer = setTimeout(() => {
+        this.focusoutTimer = null;
         this.isFocused = false;
       }, 150);
     });
@@ -393,6 +402,11 @@ export class TimePanel {
           e.preventDefault();
           const msgEl = this.el.querySelector<HTMLElement>('#dt-inline-msg');
           if (msgEl) msgEl.style.display = 'none';
+          if (this.focusoutTimer !== null) {
+            clearTimeout(this.focusoutTimer);
+            this.focusoutTimer = null;
+          }
+          this.isFocused = false;
           this.setDirty(false);
           (inp as HTMLInputElement).blur();
           this.refreshDisplay();
@@ -457,6 +471,14 @@ export class TimePanel {
       customOpt.value = tz;
       customOpt.textContent = `${tz} (${parts.offsetLabel})`;
       customOpt.style.display = 'block';
+      customOpt.hidden = false;
+      customOpt.disabled = false;
+    } else {
+      customOpt.value = '';
+      customOpt.textContent = '';
+      customOpt.style.display = 'none';
+      customOpt.hidden = true;
+      customOpt.disabled = true;
     }
     if (tzSelect.value !== tz) {
       tzSelect.value = tz;

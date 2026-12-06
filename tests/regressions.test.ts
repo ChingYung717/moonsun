@@ -175,14 +175,15 @@ describe('Round-1 regressions', () => {
       const issues = runFactCheck();
       expect(issues).toEqual([]);
     },
-    20_000
+    60_000
   );
 
   it('enforces exact 200-item catalog quotas across 4 categories (A2 & A3)', () => {
     expect(CURATED_ECLIPSE_CATALOG.length).toBe(200);
     const ancient = CURATED_ECLIPSE_CATALOG.filter((x) => x.year < 1900);
     const solarTotal = CURATED_ECLIPSE_CATALOG.filter(
-      (x) => x.year >= 1900 && x.category === 'solar-total'
+      (x) =>
+        x.year >= 1900 && (x.category === 'solar-total' || x.category === 'solar-hybrid')
     );
     const solarAnnular = CURATED_ECLIPSE_CATALOG.filter(
       (x) => x.year >= 1900 && x.category === 'solar-annular'

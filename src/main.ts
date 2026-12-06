@@ -182,7 +182,14 @@ function bootstrap(): void {
   state.subscribe((s, changed) => {
     if (changed.has('uiHidden')) {
       uiRoot.classList.toggle('ui-hidden', s.uiHidden);
-      if (!s.uiHidden) {
+      if (s.uiHidden) {
+        showToast({
+          message: '已隐藏全部 UI 面板，按 H 键可随时恢复',
+          durationMs: 3200,
+          actionLabel: '👁 显示界面',
+          onAction: () => state.update({ uiHidden: false }),
+        });
+      } else {
         // TimePanel, TimelineBar, and EclipsePanel already synced synchronously
         // via their own state.subscribe(uiHidden) handlers at s.timeUtc.
         lastPanelSyncedUtc = s.timeUtc;

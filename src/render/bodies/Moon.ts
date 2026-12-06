@@ -9,6 +9,7 @@ export class MoonBody {
   public readonly group = new THREE.Group();
   public readonly mesh: THREE.Mesh;
   public readonly material: THREE.ShaderMaterial;
+  private readonly tmpScaleMat = new THREE.Matrix4();
 
   constructor(textures: PlanetaryTextures) {
     const geo = new THREE.SphereGeometry(1, 72, 72);
@@ -38,9 +39,9 @@ export class MoonBody {
   ): void {
     this.group.position.copy(positionThree);
 
-    // Combine rotation matrix with uniform scale `radius`
-    const scaleMat = new THREE.Matrix4().makeScale(radius, radius, radius);
-    this.mesh.matrix.copy(moonOri.matrixThree).multiply(scaleMat);
+    // Combine rotation matrix with uniform scale `radius` (reuse matrix to avoid per-frame allocation)
+    this.tmpScaleMat.makeScale(radius, radius, radius);
+    this.mesh.matrix.copy(moonOri.matrixThree).multiply(this.tmpScaleMat);
     this.mesh.updateMatrixWorld(true);
 
     const sunKmThree = astroToThreeVec(

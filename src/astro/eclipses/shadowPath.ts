@@ -118,12 +118,105 @@ interface RawCenterHit {
   coneRadiusKm: number;
 }
 
+function sampleCenterHitAt(utcMs: number): RawCenterHit | null {
+  const eph = computeEphemeris(utcMs);
+  const ori = computeEarthOrientation(utcMs);
+
+  const dxEcl = eph.moonEclKm.x - eph.sunEclKm.x;
+  const dyEcl = eph.moonEclKm.y - eph.sunEclKm.y;
+  const dzEcl = eph.moonEclKm.z - eph.sunEclKm.z;
+  const dSunMoon = Math.hypot(dxEcl, dyEcl, dzEcl);
+  const dirEcl = {
+    x: dxEcl / dSunMoon,
+    y: dyEcl / dSunMoon,
+    z: dzEcl / dSunMoon,
+  };
+
+  const moonEcef = ori.eclToEcef(eph.moonEclKm);
+  const dirEcef = ori.eclToEcef(dirEcl);
+
+  const hit = intersectRayEllipsoidEcef(moonEcef, dirEcef);
+  if (!hit) return null;
+
+  const { lat, lon } = ecefToLatLon(hit);
+  const distMoonToSurfaceKm = hit.t;
+
+  // Umbral cone apex distance from Moon center
+  const lUmbraKm = (dSunMoon * MOON_RADIUS_KM) / (SUN_RADIUS_KM - MOON_RADIUS_KM);
+  const signedRadiusKm = signedUmbraRadiusKm(distMoonToSurfaceKm, lUmbraKm, dSunMoon);
+  const isTotal = signedRadiusKm >= 0;
+  const coneRadiusKm = Math.min(450, Math.max(4, Math.abs(signedRadiusKm)));
+
+  return {
+    utcMs,
+    lat,
+    lon,
+    hit,
+    moonEcef,
+    dirEcef,
+    dSunMoon,
+    isTotal,
+    coneRadiusKm,
+  };
+}
+
+/**
+ * Bisect a hit/miss transition bracket to locate the sunrise (entering) or sunset (leaving)
+ * grazing endpoint of the central shadow axis on the WGS-84 ellipsoid to sub-second accuracy.
+ */
+function bisectBoundaryHit(
+  missUtcMs: number,
+  hitSample: RawCenterHit,
+  iterations = 14
+): RawCenterHit {
+  let loMiss = missUtcMs;
+  let bestHit = hitSample;
+  for (let iter = 0; iter < iterations; iter++) {
+    const mid = 0.5 * (loMiss + bestHit.utcMs);
+    const sample = sampleCenterHitAt(mid);
+    if (sample) {
+      bestHit = sample;
+    } else {
+      loMiss = mid;
+    }
+  }
+  return bestHit;
+}
+
+function hitChordKm(a: RawCenterHit, b: RawCenterHit): number {
+  return Math.hypot(a.hit.x - b.hit.x, a.hit.y - b.hit.y, a.hit.z - b.hit.z);
+}
+
+/**
+ * Recursively insert intermediate samples when consecutive hits span more than `maxGapKm`
+ * (crucial near grazing sunrise/sunset endpoints where the shadow moves several km/s).
+ */
+function refineSpan(
+  left: RawCenterHit,
+  right: RawCenterHit,
+  out: RawCenterHit[],
+  maxGapKm: number,
+  minDtMs: number,
+  depth: number
+): void {
+  if (depth <= 0 || right.utcMs - left.utcMs <= minDtMs || hitChordKm(left, right) <= maxGapKm) {
+    return;
+  }
+  const midUtc = 0.5 * (left.utcMs + right.utcMs);
+  const midHit = sampleCenterHitAt(midUtc);
+  if (!midHit) return;
+  refineSpan(left, midHit, out, maxGapKm, minDtMs, depth - 1);
+  out.push(midHit);
+  refineSpan(midHit, right, out, maxGapKm, minDtMs, depth - 1);
+}
+
 /**
  * Compute the central eclipse path (umbral / antumbral band) across the Earth's surface
  * around a solar eclipse peak time `peakUtcMs`.
  *
- * Computes northern and southern path limits perpendicular to the shadow's ground velocity vector,
- * accounting for oblique shadow cone projection onto the WGS-84 ellipsoid.
+ * Uses a 2-minute coarse sweep, bisects the sunrise/sunset hit/miss transitions to sub-second
+ * precision so the path endpoints are never truncated by grid phase, and adaptively subdivides
+ * fast-moving grazing spans near the limbs.
  */
 export function computeSolarEclipsePath(peakUtcMs: number): SolarEclipseShadowPath {
   const roundedKey = Math.round(peakUtcMs / 60000);
@@ -139,50 +232,64 @@ export function computeSolarEclipsePath(peakUtcMs: number): SolarEclipseShadowPa
 
   const spanMinutes = 165; // +/- 2h 45m around peak
   const stepMinutes = 2;
-  const rawHits: RawCenterHit[] = [];
+  const stepMs = stepMinutes * 60 * 1000;
+  const coarseHits: RawCenterHit[] = [];
 
   for (let m = -spanMinutes; m <= spanMinutes; m += stepMinutes) {
-    const utcMs = peakUtcMs + m * 60 * 1000;
-    const eph = computeEphemeris(utcMs);
-    const ori = computeEarthOrientation(utcMs);
+    const sample = sampleCenterHitAt(peakUtcMs + m * 60 * 1000);
+    if (sample) {
+      coarseHits.push(sample);
+    }
+  }
 
-    const dxEcl = eph.moonEclKm.x - eph.sunEclKm.x;
-    const dyEcl = eph.moonEclKm.y - eph.sunEclKm.y;
-    const dzEcl = eph.moonEclKm.z - eph.sunEclKm.z;
-    const dSunMoon = Math.hypot(dxEcl, dyEcl, dzEcl);
-    const dirEcl = {
-      x: dxEcl / dSunMoon,
-      y: dyEcl / dSunMoon,
-      z: dzEcl / dSunMoon,
-    };
+  // Fallback fine probe around peak for ultra-brief polar grazing central eclipses (< 2 min)
+  if (coarseHits.length === 0) {
+    for (let s = -600; s <= 600; s += 15) {
+      const sample = sampleCenterHitAt(peakUtcMs + s * 1000);
+      if (sample) {
+        coarseHits.push(sample);
+      }
+    }
+  }
 
-    const moonEcef = ori.eclToEcef(eph.moonEclKm);
-    const dirEcef = ori.eclToEcef(dirEcl);
+  const rawHits: RawCenterHit[] = [];
+  if (coarseHits.length > 0) {
+    const probeStepMs =
+      coarseHits.length >= 2
+        ? Math.min(stepMs, Math.max(15_000, coarseHits[1].utcMs - coarseHits[0].utcMs))
+        : stepMs;
 
-    const hit = intersectRayEllipsoidEcef(moonEcef, dirEcef);
-    if (!hit) continue;
+    // Bisect sunrise (entering) endpoint
+    const firstHit = coarseHits[0];
+    const preMissUtc = firstHit.utcMs - probeStepMs;
+    const preSample = sampleCenterHitAt(preMissUtc);
+    const startHit = preSample ? preSample : bisectBoundaryHit(preMissUtc, firstHit, 18);
+    if (startHit.utcMs < firstHit.utcMs - 1) {
+      rawHits.push(startHit);
+      refineSpan(startHit, firstHit, rawHits, 140, 2000, 6);
+    }
 
-    const { lat, lon } = ecefToLatLon(hit);
-    const distMoonToSurfaceKm = hit.t;
+    for (let i = 0; i < coarseHits.length; i++) {
+      const cur = coarseHits[i];
+      if (i > 0) {
+        const prev = coarseHits[i - 1];
+        // Also refine large gaps near the limbs (or across any rapid grazing segment)
+        if (hitChordKm(prev, cur) > 180) {
+          refineSpan(prev, cur, rawHits, 160, 4000, 4);
+        }
+      }
+      rawHits.push(cur);
+    }
 
-    // Umbral cone apex distance from Moon center
-    const lUmbraKm = (dSunMoon * MOON_RADIUS_KM) / (SUN_RADIUS_KM - MOON_RADIUS_KM);
-    const signedRadiusKm =
-      signedUmbraRadiusKm(distMoonToSurfaceKm, lUmbraKm, dSunMoon);
-    const isTotal = signedRadiusKm >= 0;
-    const coneRadiusKm = Math.min(450, Math.max(4, Math.abs(signedRadiusKm)));
-
-    rawHits.push({
-      utcMs,
-      lat,
-      lon,
-      hit,
-      moonEcef,
-      dirEcef,
-      dSunMoon,
-      isTotal,
-      coneRadiusKm,
-    });
+    // Bisect sunset (leaving) endpoint
+    const lastHit = coarseHits[coarseHits.length - 1];
+    const postMissUtc = lastHit.utcMs + probeStepMs;
+    const postSample = sampleCenterHitAt(postMissUtc);
+    const endHit = postSample ? postSample : bisectBoundaryHit(postMissUtc, lastHit, 18);
+    if (endHit.utcMs > lastHit.utcMs + 1) {
+      refineSpan(lastHit, endHit, rawHits, 140, 2000, 6);
+      rawHits.push(endHit);
+    }
   }
 
   const centerLine: EclipseCenterPathPoint[] = [];

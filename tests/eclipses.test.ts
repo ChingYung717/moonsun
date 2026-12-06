@@ -292,6 +292,12 @@ describe('Solar & Lunar Eclipses + Curated Catalog', () => {
     expect(stats.solarTotalModern).toBe(
       CURATED_ECLIPSE_CATALOG.filter((x) => x.year >= 1900 && x.category === 'solar-total').length
     );
+    expect(stats.solarHybridAll).toBe(
+      CURATED_ECLIPSE_CATALOG.filter((x) => x.category === 'solar-hybrid').length
+    );
+    expect(stats.solarHybridModern).toBe(
+      CURATED_ECLIPSE_CATALOG.filter((x) => x.year >= 1900 && x.category === 'solar-hybrid').length
+    );
     expect(stats.solarAnnularAll).toBe(
       CURATED_ECLIPSE_CATALOG.filter((x) => x.category === 'solar-annular').length
     );
@@ -305,7 +311,11 @@ describe('Solar & Lunar Eclipses + Curated Catalog', () => {
       CURATED_ECLIPSE_CATALOG.filter((x) => x.year < 1900 || x.category === 'solar-partial').length
     );
     expect(
-      stats.solarTotalModern + stats.solarAnnularModern + stats.lunarTotalAll + stats.ancientCount
+      stats.solarTotalModern +
+        stats.solarHybridModern +
+        stats.solarAnnularModern +
+        stats.lunarTotalAll +
+        stats.ancientCount
     ).toBe(stats.total);
   });
 

@@ -27,7 +27,12 @@ export class TopBar {
     this.el.className = 'topbar glass-panel';
     this.render();
     this.state.subscribe((s, changed) => {
-      if (changed.has('viewMode') && s.viewMode === 'ground' && !changed.has('groundLockTarget')) {
+      if (
+        changed.has('viewMode') &&
+        s.viewMode === 'ground' &&
+        !changed.has('groundLockTarget') &&
+        !this.state.isRestoringUndo()
+      ) {
         if (s.activeEclipseKind === 'solar') {
           this.renderer.groundView.setLockTarget('sun');
         } else if (s.activeEclipseKind === 'lunar') {

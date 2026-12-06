@@ -14,6 +14,8 @@ export interface CuratedCatalogStats {
   total: number;
   solarTotalAll: number;
   solarTotalModern: number;
+  solarHybridAll: number;
+  solarHybridModern: number;
   solarAnnularAll: number;
   solarAnnularModern: number;
   lunarTotalAll: number;
@@ -23,6 +25,8 @@ export interface CuratedCatalogStats {
 export function getCuratedCatalogStats(): CuratedCatalogStats {
   let solarTotalAll = 0;
   let solarTotalModern = 0;
+  let solarHybridAll = 0;
+  let solarHybridModern = 0;
   let solarAnnularAll = 0;
   let solarAnnularModern = 0;
   let lunarTotalAll = 0;
@@ -36,6 +40,9 @@ export function getCuratedCatalogStats(): CuratedCatalogStats {
     if (item.category === 'solar-total') {
       solarTotalAll += 1;
       if (item.year >= 1900) solarTotalModern += 1;
+    } else if (item.category === 'solar-hybrid') {
+      solarHybridAll += 1;
+      if (item.year >= 1900) solarHybridModern += 1;
     } else if (item.category === 'solar-annular') {
       solarAnnularAll += 1;
       if (item.year >= 1900) solarAnnularModern += 1;
@@ -48,6 +55,8 @@ export function getCuratedCatalogStats(): CuratedCatalogStats {
     total: CURATED_ECLIPSE_CATALOG.length,
     solarTotalAll,
     solarTotalModern,
+    solarHybridAll,
+    solarHybridModern,
     solarAnnularAll,
     solarAnnularModern,
     lunarTotalAll,

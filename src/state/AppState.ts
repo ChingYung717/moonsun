@@ -109,6 +109,7 @@ export interface UndoSnapshot {
   isRealtimeSync: boolean;
   playing: boolean;
   speedMultiplier: number;
+  wasReplaying?: boolean;
   viewMode: ViewMode;
   spaceCameraPreset: SpaceCameraPreset;
   groundLockTarget: 'free' | 'sun' | 'moon';
@@ -175,6 +176,7 @@ export class AppState {
   private boundaryListeners: Set<BoundaryListener> = new Set();
   private lastNotifiedBoundary: TimeBoundaryHit | null = null;
   private undoStack: UndoSnapshot[] = [];
+  private restoringUndo = false;
 
   constructor(initial?: Partial<AppStateData>) {
     const now = sanitizeTimeUtc(Date.now(), 0).timeUtc;
@@ -242,9 +244,13 @@ export class AppState {
     return this.data;
   }
 
-  private handleTimeBoundary(clamped: TimeBoundaryHit | null, timeUtc: number): void {
+  private handleTimeBoundary(
+    clamped: TimeBoundaryHit | null,
+    timeUtc: number,
+    forceNotify = false
+  ): void {
     if (clamped) {
-      if (this.lastNotifiedBoundary !== clamped) {
+      if (forceNotify || this.lastNotifiedBoundary !== clamped) {
         this.lastNotifiedBoundary = clamped;
         for (const cb of this.boundaryListeners) {
           cb(clamped, timeUtc);
@@ -253,6 +259,15 @@ export class AppState {
     } else if (timeUtc > MIN_VALID_UTC_MS && timeUtc < MAX_VALID_UTC_MS) {
       this.lastNotifiedBoundary = null;
     }
+  }
+
+  notifyTimeBoundary(bound: TimeBoundaryHit): void {
+    const clampedUtc = bound === 'min' ? MIN_VALID_UTC_MS : MAX_VALID_UTC_MS;
+    this.handleTimeBoundary(bound, clampedUtc, true);
+  }
+
+  isRestoringUndo(): boolean {
+    return this.restoringUndo;
   }
 
   onTimeBoundaryReached(listener: BoundaryListener): () => void {
@@ -264,6 +279,7 @@ export class AppState {
     const normalizedPatch: Partial<AppStateData> = { ...patch };
     let clampedHit: TimeBoundaryHit | null = null;
 
+    const wasPlaying = this.data.playing;
     if ('timeUtc' in normalizedPatch && normalizedPatch.timeUtc !== undefined) {
       const check = sanitizeTimeUtc(normalizedPatch.timeUtc, this.data.timeUtc);
       if (!check.valid) {
@@ -285,6 +301,16 @@ export class AppState {
       !Number.isFinite(normalizedPatch.speedMultiplier)
     ) {
       delete normalizedPatch.speedMultiplier;
+    }
+
+    // Whenever an existing eclipseReplay is cleared without an explicit speed override,
+    // restore 1x normal speed so interrupted replays never leave ~200-300x running wild.
+    if (
+      this.data.eclipseReplay !== null &&
+      normalizedPatch.eclipseReplay === null &&
+      (!('speedMultiplier' in normalizedPatch) || normalizedPatch.speedMultiplier === undefined)
+    ) {
+      normalizedPatch.speedMultiplier = 1;
     }
 
     const changed = new Set<keyof AppStateData>();
@@ -310,7 +336,7 @@ export class AppState {
       }
     }
     if ('timeUtc' in normalizedPatch && normalizedPatch.timeUtc !== undefined) {
-      this.handleTimeBoundary(clampedHit, this.data.timeUtc);
+      this.handleTimeBoundary(clampedHit, this.data.timeUtc, Boolean(clampedHit && wasPlaying));
     }
   }
 
@@ -325,6 +351,7 @@ export class AppState {
       isRealtimeSync: this.data.isRealtimeSync,
       playing: this.data.playing,
       speedMultiplier: this.data.speedMultiplier,
+      wasReplaying: this.data.eclipseReplay !== null,
       viewMode: this.data.viewMode,
       spaceCameraPreset: this.data.spaceCameraPreset,
       groundLockTarget: this.data.groundLockTarget,
@@ -348,33 +375,39 @@ export class AppState {
   undoLastJump(): UndoSnapshot | null {
     const snap = this.undoStack.pop();
     if (!snap) return null;
-    const restoredGroundLock =
-      snap.activeEclipseKind === 'solar'
-        ? 'sun'
-        : snap.activeEclipseKind === 'lunar'
-          ? 'moon'
-          : snap.groundLockTarget;
-    const restoredMoonLock = snap.activeEclipseKind ? 'earth' : snap.moonLockTarget;
-    this.update({
-      timeUtc: snap.timeUtc,
-      isRealtimeSync: snap.isRealtimeSync,
-      playing: snap.playing,
-      speedMultiplier: Number.isFinite(snap.speedMultiplier) ? snap.speedMultiplier : 1,
-      viewMode: snap.viewMode,
-      spaceCameraPreset: snap.spaceCameraPreset,
-      groundLockTarget: restoredGroundLock,
-      moonLockTarget: restoredMoonLock,
-      earthObserver: { ...snap.earthObserver },
-      moonObserver: { ...snap.moonObserver },
-      activeEclipsePeakUtc: snap.activeEclipsePeakUtc,
-      activeEclipseKind: snap.activeEclipseKind,
-      selectedEclipseId: snap.selectedEclipseId,
-      eclipseReplay: null,
-    });
+    // If snapshot was captured during an eclipse replay (auto-fast-forward speed ~200-300x),
+    // restore 1x normal speed since eclipseReplay is cleared on undo.
+    const restoredSpeed = snap.wasReplaying
+      ? 1
+      : Number.isFinite(snap.speedMultiplier)
+        ? snap.speedMultiplier
+        : 1;
+    this.restoringUndo = true;
+    try {
+      this.update({
+        timeUtc: snap.timeUtc,
+        isRealtimeSync: snap.isRealtimeSync,
+        playing: snap.playing,
+        speedMultiplier: restoredSpeed,
+        viewMode: snap.viewMode,
+        spaceCameraPreset: snap.spaceCameraPreset,
+        groundLockTarget: snap.groundLockTarget,
+        moonLockTarget: snap.moonLockTarget,
+        earthObserver: { ...snap.earthObserver },
+        moonObserver: { ...snap.moonObserver },
+        activeEclipsePeakUtc: snap.activeEclipsePeakUtc,
+        activeEclipseKind: snap.activeEclipseKind,
+        selectedEclipseId: snap.selectedEclipseId,
+        eclipseReplay: null,
+      });
+    } finally {
+      this.restoringUndo = false;
+    }
     return {
       ...snap,
       timeUtc: this.data.timeUtc,
       playing: this.data.playing,
+      speedMultiplier: this.data.speedMultiplier,
       isRealtimeSync: this.data.isRealtimeSync,
     };
   }
@@ -384,6 +417,7 @@ export class AppState {
     if (!check.valid) {
       return;
     }
+    const wasPlaying = this.data.playing;
     const changed = new Set<keyof AppStateData>();
     if (this.data.timeUtc !== check.timeUtc) {
       this.data.timeUtc = check.timeUtc;
@@ -400,13 +434,17 @@ export class AppState {
     if (((breakRealtime && !keepReplay) || check.clamped) && this.data.eclipseReplay !== null) {
       this.data.eclipseReplay = null;
       changed.add('eclipseReplay');
+      if (this.data.speedMultiplier !== 1) {
+        this.data.speedMultiplier = 1;
+        changed.add('speedMultiplier');
+      }
     }
     if (changed.size > 0) {
       for (const l of this.listeners) {
         l(this.data, changed);
       }
     }
-    this.handleTimeBoundary(check.clamped, this.data.timeUtc);
+    this.handleTimeBoundary(check.clamped, this.data.timeUtc, Boolean(check.clamped && wasPlaying));
   }
 
   setEarthLocation(loc: Partial<EarthLocation> & { lat: number; lon: number }): void {

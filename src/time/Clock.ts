@@ -1,4 +1,11 @@
-import { AppState, EclipseReplayState, UndoSnapshot, sanitizeTimeUtc } from '../state/AppState';
+import {
+  AppState,
+  EclipseReplayState,
+  MAX_VALID_UTC_MS,
+  MIN_VALID_UTC_MS,
+  UndoSnapshot,
+  sanitizeTimeUtc,
+} from '../state/AppState';
 
 export interface EclipseReplayMetrics {
   frac: number;
@@ -90,6 +97,7 @@ export function togglePlayPause(state: AppState): void {
         playing: false,
         isRealtimeSync: false,
         eclipseReplay: null,
+        speedMultiplier: 1,
       });
     } else {
       state.update({
@@ -110,12 +118,31 @@ export function togglePlayPause(state: AppState): void {
       });
       return;
     }
+    if (s.timeUtc >= MAX_VALID_UTC_MS) {
+      state.update({
+        playing: false,
+        isRealtimeSync: false,
+        eclipseReplay: null,
+        speedMultiplier: 1,
+      });
+      state.notifyTimeBoundary('max');
+      return;
+    }
     state.update({
       playing: true,
       isRealtimeSync: false,
       eclipseReplay: null,
       speedMultiplier: 1,
     });
+    return;
+  }
+
+  if (s.timeUtc >= MAX_VALID_UTC_MS && s.speedMultiplier > 0) {
+    state.notifyTimeBoundary('max');
+    return;
+  }
+  if (s.timeUtc <= MIN_VALID_UTC_MS && s.speedMultiplier < 0) {
+    state.notifyTimeBoundary('min');
     return;
   }
 

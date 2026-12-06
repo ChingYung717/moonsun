@@ -125,6 +125,7 @@ export class GroundView {
   private moonGroup = new THREE.Group();
   private moonMesh: THREE.Mesh;
   private moonMat: THREE.ShaderMaterial;
+  private readonly tmpScaleMat = new THREE.Matrix4();
 
   private planetMeshes: Map<string, THREE.Mesh> = new Map();
   private planetGroup = new THREE.Group();
@@ -766,10 +767,11 @@ export class GroundView {
     const moonPos = moonDirEffective.clone().multiplyScalar(moonDist);
     this.moonGroup.position.copy(moonPos);
 
+    this.tmpScaleMat.makeScale(moonRadiusLinear, moonRadiusLinear, moonRadiusLinear);
     this.moonMesh.matrix
       .copy(H)
       .multiply(moonOri.matrixThree)
-      .multiply(new THREE.Matrix4().makeScale(moonRadiusLinear, moonRadiusLinear, moonRadiusLinear));
+      .multiply(this.tmpScaleMat);
     this.moonMesh.matrixWorldNeedsUpdate = true;
 
     const sunKmThree = astroToThreeVec(eph.sunEclKm.x, eph.sunEclKm.y, eph.sunEclKm.z);

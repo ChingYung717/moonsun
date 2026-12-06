@@ -215,7 +215,9 @@ export function runFactCheck(): FactCheckDiscrepancy[] {
     if (
       kind === 'solar' &&
       item.year >= 1600 &&
-      (item.category === 'solar-total' || item.category === 'solar-annular') &&
+      (item.category === 'solar-total' ||
+        item.category === 'solar-hybrid' ||
+        item.category === 'solar-annular') &&
       note.featuredLat !== undefined &&
       note.featuredLon !== undefined
     ) {

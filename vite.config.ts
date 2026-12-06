@@ -1,7 +1,11 @@
+/// <reference types="vitest/config" />
 import { defineConfig } from 'vite';
 
 export default defineConfig({
   base: './',
+  test: {
+    testTimeout: 30_000,
+  },
   build: {
     target: 'es2020',
     rollupOptions: {

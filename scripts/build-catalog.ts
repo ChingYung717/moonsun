@@ -1,5 +1,6 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import * as Astronomy from 'astronomy-engine';
 import {
   EclipseEventItem,
@@ -138,7 +139,12 @@ function buildDataDrivenIntro(
   let introParts: string[] = [];
 
   if (item.kind === 'solar') {
-    const bandName = item.category === 'solar-total' ? '全食带' : '环食带';
+    const bandName =
+      item.category === 'solar-hybrid'
+        ? '全环食带'
+        : item.category === 'solar-total'
+          ? '全食带'
+          : '环食带';
     const geo = summarizeSolarPathGeography(item.peakUtcMs);
     if (geo.regionsCrossedZh.length > 0) {
       introParts.push(`${bandName}依次经过${geo.regionsCrossedZh.join('、')}。`);
@@ -152,7 +158,7 @@ function buildDataDrivenIntro(
         const min = Math.floor(geo.bestChinaSite.durationSeconds / 60);
         const sec = geo.bestChinaSite.durationSeconds % 60;
         const durText = min > 0 ? `${min}分${String(sec).padStart(2, '0')}秒` : `${sec}秒`;
-        chinaSentence += `，其中${geo.bestChinaSite.province}${geo.bestChinaSite.name}${item.category === 'solar-total' ? '全食' : '环食'}持续约 ${durText}、食甚太阳高度角约 ${geo.bestChinaSite.altitudeDeg}°`;
+        chinaSentence += `，其中${geo.bestChinaSite.province}${geo.bestChinaSite.name}${item.category === 'solar-annular' ? '环食' : '全食'}持续约 ${durText}、食甚太阳高度角约 ${geo.bestChinaSite.altitudeDeg}°`;
         peakLat = geo.bestChinaSite.lat;
         peakLon = geo.bestChinaSite.lon;
         featuredSiteName = `${geo.bestChinaSite.province}${geo.bestChinaSite.name}`;
@@ -251,7 +257,7 @@ function main() {
   // 3. Enforce strict category quotas totaling 200 items (A2):
   const ancientPool = all.filter((x) => x.year < 1900);
   const modernSolarTotalPool = all.filter(
-    (x) => x.year >= 1900 && x.category === 'solar-total'
+    (x) => x.year >= 1900 && (x.category === 'solar-total' || x.category === 'solar-hybrid')
   );
   const modernSolarAnnularPool = all.filter(
     (x) => x.year >= 1900 && x.category === 'solar-annular'
@@ -284,7 +290,8 @@ function main() {
     ...selectedLunarTotal,
   ].sort((a, b) => b.score - a.score || b.peakUtcMs - a.peakUtcMs);
 
-  const outPath = path.resolve(process.cwd(), 'src/astro/eclipses/catalog.json');
+  const scriptDir = path.dirname(fileURLToPath(import.meta.url));
+  const outPath = path.resolve(scriptDir, '../src/astro/eclipses/catalog.json');
   fs.writeFileSync(outPath, JSON.stringify(selected, null, 2), 'utf-8');
 
   const hwCount = selected.filter((x) => x.hasHandwrittenIntro).length;

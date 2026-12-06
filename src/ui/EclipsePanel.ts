@@ -198,6 +198,7 @@ export class EclipsePanel {
   private render(): void {
     const stats = getCuratedCatalogStats();
     const ancientSolarTotal = stats.solarTotalAll - stats.solarTotalModern;
+    const ancientSolarHybrid = stats.solarHybridAll - stats.solarHybridModern;
     const ancientSolarAnnular = stats.solarAnnularAll - stats.solarAnnularModern;
 
     this.el.innerHTML = `
@@ -217,8 +218,9 @@ export class EclipsePanel {
         <div id="tab-curated" class="tab-content">
           <div class="filter-bar pro-only">
             <select id="ecl-cat-filter" class="input-control" aria-label="筛选日月食类型">
-              <option value="all">全部类型 (共${stats.total}场：近现代日全食${stats.solarTotalModern}+日环食${stats.solarAnnularModern}+月全食${stats.lunarTotalAll}+古籍${stats.ancientCount})</option>
+              <option value="all">全部类型 (共${stats.total}场：近现代日全食${stats.solarTotalModern}${stats.solarHybridModern > 0 ? `+全环食${stats.solarHybridModern}` : ''}+日环食${stats.solarAnnularModern}+月全食${stats.lunarTotalAll}+古籍${stats.ancientCount})</option>
               <option value="solar-total">🌑 日全食 (${stats.solarTotalAll}场，含古籍${ancientSolarTotal}场)</option>
+              ${stats.solarHybridAll > 0 ? `<option value="solar-hybrid">🌗 全环食 (${stats.solarHybridAll}场${ancientSolarHybrid > 0 ? `，含古籍${ancientSolarHybrid}场` : ' · 混合日食'})</option>` : ''}
               <option value="solar-annular">💍 日环食 (${stats.solarAnnularAll}场，含古籍${ancientSolarAnnular}场)</option>
               <option value="lunar-total">🌕 月全食 (${stats.lunarTotalAll}场 · 红月亮)</option>
               <option value="solar-partial">📜 古代史料与特殊日食 (${stats.ancientCount}场)</option>

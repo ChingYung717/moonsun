@@ -34,8 +34,15 @@ void main() {
   vec3 dayHorizon = vec3(0.48, 0.74, 0.96);
   vec3 skyDay = mix(dayHorizon, dayZenith, pow(zenithY, 0.55));
 
-  // Twilight colors
-  float sunAzimuthGlow = pow(max(0.0, dot(normalize(vec3(dir.x, 0.0, dir.z)), normalize(vec3(uSunDir.x, 0.0, uSunDir.z)))), 2.5);
+  // Twilight colors (guard zero-length horizontal projections at zenith/nadir to prevent NaN)
+  vec2 dirH = dir.xz;
+  vec2 sunH = uSunDir.xz;
+  float dirHLen = length(dirH);
+  float sunHLen = length(sunH);
+  float horizCos = (dirHLen > 1e-4 && sunHLen > 1e-4)
+    ? max(0.0, dot(dirH / dirHLen, sunH / sunHLen))
+    : 0.0;
+  float sunAzimuthGlow = pow(horizCos, 2.5);
   vec3 twilightHorizon = mix(vec3(0.18, 0.24, 0.45), vec3(0.95, 0.42, 0.15), sunAzimuthGlow);
   vec3 twilightZenith = vec3(0.03, 0.06, 0.16);
   vec3 skyTwilight = mix(twilightHorizon, twilightZenith, pow(zenithY, 0.45));

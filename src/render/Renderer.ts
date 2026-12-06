@@ -119,7 +119,7 @@ export class MasterRenderer {
 
   public renderFrame(needHudSky = true): FrameAstroData {
     const now = performance.now();
-    const dtSec = Math.min(0.1, (now - this.lastFrameTime) / 1000);
+    const dtSec = Math.max(0, Math.min(0.1, (now - this.lastFrameTime) / 1000));
     this.lastFrameTime = now;
 
     const s = this.state.get();

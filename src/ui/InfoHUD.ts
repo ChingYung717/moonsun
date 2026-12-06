@@ -36,8 +36,7 @@ export class InfoHUD {
     `;
 
     const toggleBar = this.el.querySelector('#hud-compact-bar')!;
-    toggleBar.addEventListener('click', (e) => {
-      if ((e.target as HTMLElement)?.closest?.('.ms-term-tip, .hud-jump-btn')) return;
+    const toggleExpand = () => {
       this.expanded = !this.expanded;
       this.el.classList.toggle('is-compact', !this.expanded);
       const grid = this.el.querySelector<HTMLElement>('#hud-full-grid')!;
@@ -46,6 +45,16 @@ export class InfoHUD {
       label.textContent = this.expanded ? '收起详情 ▾' : '展开详情 ▴';
       if (this.expanded && this.lastFrame) {
         this.refreshDisplay(this.lastFrame);
+      }
+    };
+    toggleBar.addEventListener('click', (e) => {
+      if ((e.target as HTMLElement)?.closest?.('.ms-term-tip, .hud-jump-btn')) return;
+      toggleExpand();
+    });
+    toggleBar.addEventListener('keydown', (e) => {
+      if ((e as KeyboardEvent).key === 'Enter') {
+        e.preventDefault();
+        toggleExpand();
       }
     });
 

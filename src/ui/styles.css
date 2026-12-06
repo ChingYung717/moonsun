@@ -87,6 +87,7 @@ body.ui-mode-simple .pro-only {
   overflow: hidden;
 }
 
+#ui-root.ui-hidden .topbar,
 #ui-root.ui-hidden .ms-dock,
 #ui-root.ui-hidden .ms-center-stage,
 #ui-root.ui-hidden .ms-bottom-stack,
@@ -94,6 +95,10 @@ body.ui-mode-simple .pro-only {
   opacity: 0;
   pointer-events: none;
   transform: translateY(10px);
+}
+
+#ui-root.ui-hidden .topbar {
+  transform: translateY(-10px);
 }
 
 .ms-center-stage {
@@ -893,6 +898,12 @@ body.ui-mode-simple .pro-only {
   background: rgba(255, 77, 109, 0.25);
   color: #ff758f;
   border: 1px solid rgba(255, 77, 109, 0.5);
+}
+
+.ecl-badge.solar-hybrid {
+  background: linear-gradient(135deg, rgba(255, 77, 109, 0.28), rgba(255, 183, 3, 0.28));
+  color: #ffbe76;
+  border: 1px solid rgba(255, 140, 80, 0.58);
 }
 
 .ecl-badge.solar-annular {

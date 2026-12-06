@@ -127,13 +127,20 @@ export class DockLayout {
     let dragStartY = 0;
     let dragging = false;
 
-    handle.addEventListener('click', () => {
+    const cycleSheetState = () => {
       if (this.mobileSheetState === 'collapsed') {
         this.setMobileSheetState('half');
       } else if (this.mobileSheetState === 'half') {
         this.setMobileSheetState('full');
       } else {
         this.setMobileSheetState('collapsed');
+      }
+    };
+    handle.addEventListener('click', cycleSheetState);
+    handle.addEventListener('keydown', (e) => {
+      if ((e as KeyboardEvent).key === 'Enter') {
+        e.preventDefault();
+        cycleSheetState();
       }
     });
 

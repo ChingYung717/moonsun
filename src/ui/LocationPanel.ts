@@ -165,15 +165,22 @@ export class LocationPanel {
       const lat = parseFloat((this.el.querySelector('#in-lat') as HTMLInputElement).value);
       const lon = parseFloat((this.el.querySelector('#in-lon') as HTMLInputElement).value);
       if (Number.isFinite(lat) && Number.isFinite(lon)) {
+        const clampedLat = Math.max(-90, Math.min(90, lat));
+        const clampedLon = Math.max(-180, Math.min(180, lon));
         this.state.pushUndoSnapshot('输入经纬度');
         this.state.setEarthLocation({
-          lat: Math.max(-90, Math.min(90, lat)),
-          lon: Math.max(-180, Math.min(180, lon)),
+          lat: clampedLat,
+          lon: clampedLon,
         });
         showToast({
-          message: `已定位到 ${lat.toFixed(2)}°, ${lon.toFixed(2)}°`,
+          message: `已定位到 ${clampedLat.toFixed(2)}°, ${clampedLon.toFixed(2)}°`,
           actionLabel: '↩ 返回',
           onAction: () => this.state.undoLastJump(),
+        });
+      } else {
+        showToast({
+          message: '⚠️ 请输入有效的经纬度数值（纬度 -90~90，经度 -180~180）',
+          type: 'warn',
         });
       }
     });

@@ -27,8 +27,24 @@ export class SpaceOverlays {
   private earthUmbraCone: THREE.Mesh;
 
   private lastMoonOrbitSampleUtc = -Infinity;
+  private lastMoonOrbitScaleFactor = NaN;
   private cachedMoonOrbitKm: { x: number; y: number; z: number }[] = [];
+  private moonOrbitPosAttr: THREE.BufferAttribute | null = null;
+  private earthOrbitPosAttr: THREE.BufferAttribute;
+  private lastEarthOrbitSunX = NaN;
+  private lastEarthOrbitSunZ = NaN;
+  private sunSightPosAttr: THREE.BufferAttribute;
+  private sunSightDistAttr: THREE.BufferAttribute;
+  private moonSightPosAttr: THREE.BufferAttribute;
+  private moonSightDistAttr: THREE.BufferAttribute;
   private currentEclipsePathKey = -1;
+
+  private static readonly UP_AXIS = new THREE.Vector3(0, 1, 0);
+  private static readonly Z_AXIS = new THREE.Vector3(0, 0, 1);
+  private readonly tmpObsPos = new THREE.Vector3();
+  private readonly tmpSightEnd = new THREE.Vector3();
+  private readonly tmpMoonVec = new THREE.Vector3();
+  private readonly tmpAntiSun = new THREE.Vector3();
 
   constructor() {
     // 1. Moon orbit line
@@ -43,6 +59,9 @@ export class SpaceOverlays {
 
     // 2. Earth heliocentric orbit arc (in XZ ecliptic plane passing through origin)
     const earthOrbitGeo = new THREE.BufferGeometry();
+    this.earthOrbitPosAttr = new THREE.BufferAttribute(new Float32Array(61 * 3), 3);
+    this.earthOrbitPosAttr.setUsage(THREE.DynamicDrawUsage);
+    earthOrbitGeo.setAttribute('position', this.earthOrbitPosAttr);
     const earthOrbitMat = new THREE.LineBasicMaterial({
       color: 0xffb84d,
       transparent: true,
@@ -86,9 +105,16 @@ export class SpaceOverlays {
     this.observerPinGroup.add(this.pinSphere, this.pinStem, ringMesh);
     this.group.add(this.observerPinGroup);
 
-    // 5. Sight lines from observer to Sun and Moon
+    // 5. Sight lines from observer to Sun and Moon (pre-allocated dynamic buffers to avoid per-frame WebGL buffer leaks)
+    const sunSightGeo = new THREE.BufferGeometry();
+    this.sunSightPosAttr = new THREE.BufferAttribute(new Float32Array(6), 3);
+    this.sunSightPosAttr.setUsage(THREE.DynamicDrawUsage);
+    this.sunSightDistAttr = new THREE.BufferAttribute(new Float32Array(2), 1);
+    this.sunSightDistAttr.setUsage(THREE.DynamicDrawUsage);
+    sunSightGeo.setAttribute('position', this.sunSightPosAttr);
+    sunSightGeo.setAttribute('lineDistance', this.sunSightDistAttr);
     this.sunSightLine = new THREE.Line(
-      new THREE.BufferGeometry(),
+      sunSightGeo,
       new THREE.LineDashedMaterial({
         color: 0xffcc33,
         dashSize: 0.18,
@@ -97,8 +123,16 @@ export class SpaceOverlays {
         opacity: 0.75,
       })
     );
+
+    const moonSightGeo = new THREE.BufferGeometry();
+    this.moonSightPosAttr = new THREE.BufferAttribute(new Float32Array(6), 3);
+    this.moonSightPosAttr.setUsage(THREE.DynamicDrawUsage);
+    this.moonSightDistAttr = new THREE.BufferAttribute(new Float32Array(2), 1);
+    this.moonSightDistAttr.setUsage(THREE.DynamicDrawUsage);
+    moonSightGeo.setAttribute('position', this.moonSightPosAttr);
+    moonSightGeo.setAttribute('lineDistance', this.moonSightDistAttr);
     this.moonSightLine = new THREE.Line(
-      new THREE.BufferGeometry(),
+      moonSightGeo,
       new THREE.LineDashedMaterial({
         color: 0x80d4ff,
         dashSize: 0.15,
@@ -206,6 +240,14 @@ export class SpaceOverlays {
     while (this.eclipsePathGroup.children.length > 0) {
       const child = this.eclipsePathGroup.children[0];
       this.eclipsePathGroup.remove(child);
+      if (child instanceof THREE.Mesh || child instanceof THREE.Line) {
+        child.geometry.dispose();
+        if (Array.isArray(child.material)) {
+          for (const m of child.material) m.dispose();
+        } else {
+          child.material.dispose();
+        }
+      }
     }
 
     if (!peakUtcMs) return;
@@ -288,41 +330,65 @@ export class SpaceOverlays {
   ): void {
     const flags = state.overlays;
 
-    // 1. Moon Orbit Line
+    // 1. Moon Orbit Line (only rebuild geometry when 6h cache refreshes or scale factor changes)
     this.moonOrbitLine.visible = flags.moonOrbit;
     if (flags.moonOrbit) {
+      let moonOrbitDirty = false;
       if (Math.abs(eph.utcMs - this.lastMoonOrbitSampleUtc) > 6 * 3600 * 1000) {
         this.cachedMoonOrbitKm = sampleMoonOrbitEclKm(eph.utcMs, 27.32166, 180);
         this.lastMoonOrbitSampleUtc = eph.utcMs;
+        moonOrbitDirty = true;
       }
-      const pts = this.cachedMoonOrbitKm.map((p) =>
-        astroToThreeVec(
-          p.x * scale.moonOrbitScaleFactor,
-          p.y * scale.moonOrbitScaleFactor,
-          p.z * scale.moonOrbitScaleFactor
-        )
-      );
-      this.moonOrbitLine.geometry.setFromPoints(pts);
+      if (
+        !Number.isFinite(this.lastMoonOrbitScaleFactor) ||
+        Math.abs(scale.moonOrbitScaleFactor - this.lastMoonOrbitScaleFactor) >
+          Math.abs(this.lastMoonOrbitScaleFactor) * 1e-6
+      ) {
+        this.lastMoonOrbitScaleFactor = scale.moonOrbitScaleFactor;
+        moonOrbitDirty = true;
+      }
+      if (moonOrbitDirty && this.cachedMoonOrbitKm.length > 0) {
+        const count = this.cachedMoonOrbitKm.length;
+        if (!this.moonOrbitPosAttr || this.moonOrbitPosAttr.count !== count) {
+          this.moonOrbitPosAttr = new THREE.BufferAttribute(new Float32Array(count * 3), 3);
+          this.moonOrbitLine.geometry.setAttribute('position', this.moonOrbitPosAttr);
+        }
+        const arr = this.moonOrbitPosAttr.array as Float32Array;
+        const sf = scale.moonOrbitScaleFactor;
+        for (let i = 0; i < count; i++) {
+          const p = this.cachedMoonOrbitKm[i];
+          // astroToThreeVec(x, y, z) maps (x, z, -y)
+          arr[i * 3] = p.x * sf;
+          arr[i * 3 + 1] = p.z * sf;
+          arr[i * 3 + 2] = -p.y * sf;
+        }
+        this.moonOrbitPosAttr.needsUpdate = true;
+        this.moonOrbitLine.geometry.computeBoundingSphere();
+      }
     }
 
     // 2. Earth Heliocentric Orbit Arc (passes through Earth at origin, tangent perpendicular to Sun)
     this.earthOrbitLine.visible = flags.earthOrbit;
     if (flags.earthOrbit) {
       const sunPos = scale.sunPositionThree;
-      const rSun = sunPos.length();
-      const arcPts: THREE.Vector3[] = [];
-      const baseAngle = Math.atan2(-sunPos.z, -sunPos.x);
-      for (let i = -30; i <= 30; i++) {
-        const a = baseAngle + i * 0.4 * DEG2RAD;
-        arcPts.push(
-          new THREE.Vector3(
-            sunPos.x + rSun * Math.cos(a),
-            0,
-            sunPos.z + rSun * Math.sin(a)
-          )
-        );
+      if (
+        sunPos.x !== this.lastEarthOrbitSunX ||
+        sunPos.z !== this.lastEarthOrbitSunZ
+      ) {
+        this.lastEarthOrbitSunX = sunPos.x;
+        this.lastEarthOrbitSunZ = sunPos.z;
+        const rSun = sunPos.length();
+        const baseAngle = Math.atan2(-sunPos.z, -sunPos.x);
+        const arr = this.earthOrbitPosAttr.array as Float32Array;
+        for (let idx = 0, i = -30; i <= 30; i++, idx++) {
+          const a = baseAngle + i * 0.4 * DEG2RAD;
+          arr[idx * 3] = sunPos.x + rSun * Math.cos(a);
+          arr[idx * 3 + 1] = 0;
+          arr[idx * 3 + 2] = sunPos.z + rSun * Math.sin(a);
+        }
+        this.earthOrbitPosAttr.needsUpdate = true;
+        this.earthOrbitLine.geometry.computeBoundingSphere();
       }
-      this.earthOrbitLine.geometry.setFromPoints(arcPts);
     }
 
     // 3. Ecliptic Plane Grid
@@ -334,14 +400,11 @@ export class SpaceOverlays {
       state.earthObserver.lon,
       earthOri
     );
-    const obsPos = obsDir.clone().multiplyScalar(scale.earthRadius * 1.004);
+    const obsPos = this.tmpObsPos.copy(obsDir).multiplyScalar(scale.earthRadius * 1.004);
     this.observerPinGroup.visible = flags.observerMarker;
     if (flags.observerMarker) {
       this.observerPinGroup.position.copy(obsPos);
-      this.observerPinGroup.quaternion.setFromUnitVectors(
-        new THREE.Vector3(0, 1, 0),
-        obsDir
-      );
+      this.observerPinGroup.quaternion.setFromUnitVectors(SpaceOverlays.UP_AXIS, obsDir);
       // C3: During a solar eclipse, hide the solid center sphere/stem so only the hollow ring shows,
       // avoiding covering up the umbral black spot on Earth!
       const isSolarEclipseNear =
@@ -353,18 +416,25 @@ export class SpaceOverlays {
     this.sunSightLine.visible = flags.sightLines;
     this.moonSightLine.visible = flags.sightLines;
     if (flags.sightLines) {
-      const sunEnd = obsPos
-        .clone()
-        .add(eph.sunDirThree.clone().multiplyScalar(2.4));
-      this.sunSightLine.geometry.setFromPoints([obsPos, sunEnd]);
-      this.sunSightLine.computeLineDistances();
+      this.tmpSightEnd.copy(obsPos).addScaledVector(eph.sunDirThree, 2.4);
+      this.updateSightLineBuffers(
+        this.sunSightLine.geometry,
+        this.sunSightPosAttr,
+        this.sunSightDistAttr,
+        obsPos,
+        this.tmpSightEnd
+      );
 
-      const moonVec = scale.moonPositionThree.clone().sub(obsPos);
-      const moonEnd = obsPos
-        .clone()
-        .add(moonVec.normalize().multiplyScalar(Math.min(2.4, scale.moonPositionThree.length() * 0.6)));
-      this.moonSightLine.geometry.setFromPoints([obsPos, moonEnd]);
-      this.moonSightLine.computeLineDistances();
+      this.tmpMoonVec.copy(scale.moonPositionThree).sub(obsPos);
+      const moonLen = Math.min(2.4, scale.moonPositionThree.length() * 0.6);
+      this.tmpSightEnd.copy(obsPos).addScaledVector(this.tmpMoonVec.normalize(), moonLen);
+      this.updateSightLineBuffers(
+        this.moonSightLine.geometry,
+        this.moonSightPosAttr,
+        this.moonSightDistAttr,
+        obsPos,
+        this.tmpSightEnd
+      );
     }
 
     // 5. Lat/Lon Grid
@@ -388,15 +458,12 @@ export class SpaceOverlays {
     // 7. Shadow Cones
     this.shadowConeGroup.visible = flags.shadowCones;
     if (flags.shadowCones) {
-      const antiSunDir = eph.sunDirThree.clone().negate();
+      const antiSunDir = this.tmpAntiSun.copy(eph.sunDirThree).negate();
       const moonDist = scale.moonPositionThree.length();
 
       // Moon's umbral shadow cone extending anti-sunward
       this.moonUmbraCone.position.copy(scale.moonPositionThree);
-      this.moonUmbraCone.quaternion.setFromUnitVectors(
-        new THREE.Vector3(0, 0, 1),
-        antiSunDir
-      );
+      this.moonUmbraCone.quaternion.setFromUnitVectors(SpaceOverlays.Z_AXIS, antiSunDir);
       this.moonUmbraCone.scale.set(
         scale.moonRadius,
         scale.moonRadius,
@@ -405,15 +472,52 @@ export class SpaceOverlays {
 
       // Earth's umbral shadow cone extending anti-sunward
       this.earthUmbraCone.position.set(0, 0, 0);
-      this.earthUmbraCone.quaternion.setFromUnitVectors(
-        new THREE.Vector3(0, 0, 1),
-        antiSunDir
-      );
+      this.earthUmbraCone.quaternion.setFromUnitVectors(SpaceOverlays.Z_AXIS, antiSunDir);
       this.earthUmbraCone.scale.set(
         scale.earthRadius,
         scale.earthRadius,
         moonDist * 1.35
       );
     }
+  }
+
+  private updateSightLineBuffers(
+    geometry: THREE.BufferGeometry,
+    posAttr: THREE.BufferAttribute,
+    distAttr: THREE.BufferAttribute,
+    start: THREE.Vector3,
+    end: THREE.Vector3
+  ): void {
+    const pos = posAttr.array as Float32Array;
+    const sx = Math.fround(start.x);
+    const sy = Math.fround(start.y);
+    const sz = Math.fround(start.z);
+    const ex = Math.fround(end.x);
+    const ey = Math.fround(end.y);
+    const ez = Math.fround(end.z);
+    if (
+      pos[0] === sx &&
+      pos[1] === sy &&
+      pos[2] === sz &&
+      pos[3] === ex &&
+      pos[4] === ey &&
+      pos[5] === ez
+    ) {
+      return;
+    }
+    pos[0] = sx;
+    pos[1] = sy;
+    pos[2] = sz;
+    pos[3] = ex;
+    pos[4] = ey;
+    pos[5] = ez;
+    posAttr.needsUpdate = true;
+
+    const dist = distAttr.array as Float32Array;
+    dist[0] = 0;
+    dist[1] = start.distanceTo(end);
+    distAttr.needsUpdate = true;
+
+    geometry.computeBoundingSphere();
   }
 }

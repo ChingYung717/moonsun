@@ -12,6 +12,7 @@ import { computeSolarEclipsePath } from './shadowPath';
 
 export type EclipseCategory =
   | 'solar-total'
+  | 'solar-hybrid'
   | 'solar-annular'
   | 'solar-partial'
   | 'lunar-total'
@@ -77,8 +78,9 @@ export function describeRegionZh(lat: number, lon: number): string {
   if (lat > 66.5) return '北极地区';
   if (lat < -66.5) return '南极洲及南大洋';
 
-  // China bounding box check
-  if (lat >= 18 && lat <= 53.5 && lon >= 73.5 && lon <= 135) {
+  // Exact China boundary polygon check (avoids mislabeling East China Sea, Myanmar, Sea of Japan, etc.)
+  if (isPointInChina(lat, lon)) {
+    if (lat < 18) return '中国南海诸岛及海域';
     if (lat >= 38 && lon >= 115) return '中国东北至华北地区';
     if (lat >= 34 && lon < 105) return '中国西北地区 (新疆/甘肃/青海)';
     if (lat < 34 && lon < 104) return '中国西南及青藏高原';
@@ -164,27 +166,30 @@ export function evaluateChinaVisibility(
 
     return 'none';
   } else {
+    const isCentralSolar =
+      category === 'solar-total' || category === 'solar-hybrid' || category === 'solar-annular';
+
     // 1. Direct China polygon check for peak point
-    if (
-      (category === 'solar-total' || category === 'solar-annular') &&
-      isPointInChina(peakLat, peakLon)
-    ) {
+    if (isCentralSolar && isPointInChina(peakLat, peakLon)) {
       return 'central';
     }
 
     // 2. Trace central shadow path (centerLine + north/south limits) against China boundary polygon
-    if (category === 'solar-total' || category === 'solar-annular') {
+    if (isCentralSolar) {
       const path = computeSolarEclipsePath(peakUtcMs);
       const pts = path.centerLine;
       for (let i = 0; i < pts.length; i++) {
         const p = pts[i];
         if (p.lon < 65 || p.lon > 142 || p.lat < 2 || p.lat > 58) continue;
+        const prev = i > 0 ? pts[i - 1] : null;
         const hitChina =
           isPointInChina(p.lat, p.lon) ||
           isPointInChina(p.northLat, p.northLon) ||
           isPointInChina(p.southLat, p.southLon) ||
-          (i > 0 &&
-            doesSegmentIntersectChina(pts[i - 1].lat, pts[i - 1].lon, p.lat, p.lon, 6));
+          (prev !== null &&
+            (doesSegmentIntersectChina(prev.lat, prev.lon, p.lat, p.lon, 12) ||
+              doesSegmentIntersectChina(prev.northLat, prev.northLon, p.northLat, p.northLon, 12) ||
+              doesSegmentIntersectChina(prev.southLat, prev.southLon, p.southLat, p.southLon, 12)));
         if (hitChina) {
           const t = makeAstroTime(p.utcMs);
           const obs = new Astronomy.Observer(p.lat, p.lon, 0);
@@ -311,7 +316,7 @@ export function computeEclipseScore(
   hasHistoricalBonus = false
 ): number {
   let base = 20;
-  if (category === 'solar-total') {
+  if (category === 'solar-total' || category === 'solar-hybrid') {
     base = 46 + Math.min(18, (durationSeconds / 440) * 18);
   } else if (category === 'solar-annular') {
     base = 38 + Math.min(14, (durationSeconds / 660) * 14);
@@ -438,8 +443,23 @@ export function buildSolarEclipseItem(e: Astronomy.GlobalSolarEclipseInfo): Ecli
   let category: EclipseCategory = 'solar-partial';
   let typeLabelZh = '日偏食';
   if (e.kind === Astronomy.EclipseKind.Total) {
-    category = 'solar-total';
-    typeLabelZh = '日全食';
+    // astronomy-engine classifies hybrid (annular-total) eclipses as Total; detect hybrid
+    // by inspecting whether the full shadow centerline contains both umbral (total) and antumbral (annular) segments.
+    const path = computeSolarEclipsePath(peakUtcMs);
+    let hasTotalSeg = false;
+    let hasAnnularSeg = false;
+    for (const pt of path.centerLine) {
+      if (pt.isTotal) hasTotalSeg = true;
+      else hasAnnularSeg = true;
+      if (hasTotalSeg && hasAnnularSeg) break;
+    }
+    if (hasTotalSeg && hasAnnularSeg) {
+      category = 'solar-hybrid';
+      typeLabelZh = '全环食';
+    } else {
+      category = 'solar-total';
+      typeLabelZh = '日全食';
+    }
   } else if (e.kind === Astronomy.EclipseKind.Annular) {
     category = 'solar-annular';
     typeLabelZh = '日环食';
@@ -467,7 +487,11 @@ export function buildSolarEclipseItem(e: Astronomy.GlobalSolarEclipseInfo): Ecli
 
   const id = `solar-${dateStrUtc}`;
   const titleZh = `${historicalDateLabelZh(peakUtcMs)} ${regionZh}${typeLabelZh}`;
-  const introZh = `本次${typeLabelZh}食甚发生于北京时间 ${dateStrBeijing}，极盛点位于${regionZh} (${peakLat >= 0 ? peakLat.toFixed(1) + '°N' : (-peakLat).toFixed(1) + '°S'}, ${peakLon >= 0 ? peakLon.toFixed(1) + '°E' : (-peakLon).toFixed(1) + '°W'})，太阳被遮挡面积比例约 ${(obscuration * 100).toFixed(1)}%${durationSeconds > 0 ? `，中心食持续约 ${durationLabelZh}` : ''}（${chinaVisibilityLabelZh}）。`;
+  const hybridNote =
+    category === 'solar-hybrid'
+      ? '（食带中段为日全食、两端因地球曲率呈日环食）'
+      : '';
+  const introZh = `本次${typeLabelZh}${hybridNote}食甚发生于北京时间 ${dateStrBeijing}，极盛点位于${regionZh} (${peakLat >= 0 ? peakLat.toFixed(1) + '°N' : (-peakLat).toFixed(1) + '°S'}, ${peakLon >= 0 ? peakLon.toFixed(1) + '°E' : (-peakLon).toFixed(1) + '°W'})，太阳被遮挡面积比例约 ${(obscuration * 100).toFixed(1)}%${durationSeconds > 0 ? `，中心食持续约 ${durationLabelZh}` : ''}（${chinaVisibilityLabelZh}）。`;
 
   return {
     id,

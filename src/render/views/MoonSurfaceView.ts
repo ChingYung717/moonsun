@@ -64,6 +64,11 @@ export class MoonSurfaceView {
   private earthMesh: THREE.Mesh;
   private earthMat: THREE.ShaderMaterial;
   private earthEclipseRedRing: THREE.Sprite;
+  private readonly tmpScaleMat = new THREE.Matrix4();
+  private readonly tmpSunDirHoriz = new THREE.Vector3();
+  private readonly tmpEarthDirHoriz = new THREE.Vector3();
+  private readonly tmpEarthDirEff = new THREE.Vector3();
+  private readonly tmpOffset = new THREE.Vector3();
 
   private hudOverlayEl: HTMLElement | null = null;
   private earthLabelEl: HTMLElement | null = null;
@@ -82,8 +87,9 @@ export class MoonSurfaceView {
     );
     this.camera.position.set(0, 2.2, 0);
 
-    // 1. Starfield in airless black lunar sky
+    // 1. Starfield in airless black lunar sky (transformed by moon horizon matrix H each frame)
     this.starfield = new Starfield(textures.starsMilkyWay);
+    this.starfield.group.matrixAutoUpdate = false;
     this.scene.add(this.starfield.group);
 
     // 2. Cratered Lunar Regolith Terrain + Horizon Mountain Silhouette
@@ -402,32 +408,32 @@ export class MoonSurfaceView {
     this.camera.fov = s.groundFov;
     this.camera.updateProjectionMatrix();
 
+    // Exact Moon Horizon Matrix H for stars, Milky Way, and Earth orientation
+    const H = sceneToMoonHorizonMatrix(moonOri, s.moonObserver.lat, s.moonObserver.lon);
+    this.starfield.group.matrix.copy(H);
+    this.starfield.group.matrixWorldNeedsUpdate = true;
     this.starfield.setShowConstellations(s.overlays.constellations);
 
     const domeRadius = 1200;
     const magScale = s.groundBodyScale;
 
-    const sunDir = altAzToHorizVec(
-      moonSky.sunAltitudeDeg,
-      moonSky.sunAzimuthDeg,
-      1
-    ).normalize();
-    const earthDirTrue = altAzToHorizVec(
-      moonSky.earthAltitudeDeg,
-      moonSky.earthAzimuthDeg,
-      1
-    ).normalize();
+    const sunDir = this.tmpSunDirHoriz
+      .copy(altAzToHorizVec(moonSky.sunAltitudeDeg, moonSky.sunAzimuthDeg, 1))
+      .normalize();
+    const earthDirTrue = this.tmpEarthDirHoriz
+      .copy(altAzToHorizVec(moonSky.earthAltitudeDeg, moonSky.earthAzimuthDeg, 1))
+      .normalize();
 
-    let earthDirEffective = earthDirTrue.clone();
+    const earthDirEffective = this.tmpEarthDirEff.copy(earthDirTrue);
     if (moonSky.solarEclipseByEarth.angularSeparationDeg < 8.0 && magScale > 1) {
-      const offset = earthDirTrue.clone().sub(sunDir);
-      earthDirEffective = sunDir.clone().add(offset.multiplyScalar(magScale)).normalize();
+      this.tmpOffset.copy(earthDirTrue).sub(sunDir);
+      earthDirEffective.copy(sunDir).addScaledVector(this.tmpOffset, magScale).normalize();
     }
 
     // Position Sun at domeRadius
     const sunRadiusLinear =
       domeRadius * Math.tan(moonSky.sunAngularRadiusDeg * DEG2RAD) * magScale;
-    this.sunGroup.position.copy(sunDir.clone().multiplyScalar(domeRadius));
+    this.sunGroup.position.copy(sunDir).multiplyScalar(domeRadius);
     this.sunMesh.scale.setScalar(sunRadiusLinear);
     this.sunCoronaSprite.scale.setScalar(
       sunRadiusLinear * 5.0 * (1.0 - moonSky.solarEclipseByEarth.areaFraction * 0.85)
@@ -437,17 +443,19 @@ export class MoonSurfaceView {
     const earthDist = domeRadius * 0.94;
     const earthRadiusLinear =
       earthDist * Math.tan(moonSky.earthAngularRadiusDeg * DEG2RAD) * magScale;
-    this.earthGroup.position.copy(earthDirEffective.clone().multiplyScalar(earthDist));
-    const H = sceneToMoonHorizonMatrix(moonOri, s.moonObserver.lat, s.moonObserver.lon);
+    this.earthGroup.position.copy(earthDirEffective).multiplyScalar(earthDist);
+    this.tmpScaleMat.makeScale(earthRadiusLinear, earthRadiusLinear, earthRadiusLinear);
     this.earthMesh.matrix
       .copy(H)
       .multiply(earthOri.matrixThree)
-      .multiply(new THREE.Matrix4().makeScale(earthRadiusLinear, earthRadiusLinear, earthRadiusLinear));
+      .multiply(this.tmpScaleMat);
     this.earthMesh.matrixWorldNeedsUpdate = true;
 
     const sunKmThree = astroToThreeVec(eph.sunEclKm.x, eph.sunEclKm.y, eph.sunEclKm.z);
     const moonKmThree = astroToThreeVec(eph.moonEclKm.x, eph.moonEclKm.y, eph.moonEclKm.z);
-    this.earthMat.uniforms.uSunDirThree.value.copy(eph.sunDirThree.clone().transformDirection(H));
+    this.earthMat.uniforms.uSunDirThree.value
+      .copy(eph.sunDirThree)
+      .transformDirection(H);
     this.earthMat.uniforms.uSunPosKmThree.value.copy(sunKmThree.applyMatrix4(H));
     this.earthMat.uniforms.uMoonPosKmThree.value.copy(moonKmThree.applyMatrix4(H));
 
@@ -458,7 +466,7 @@ export class MoonSurfaceView {
       occ > 0.4 ? Math.min(1, (occ - 0.4) * 1.8) : 0;
 
     // Lunar terrain illumination
-    this.terrainLight.position.copy(sunDir.clone().multiplyScalar(500));
+    this.terrainLight.position.copy(sunDir).multiplyScalar(500);
     if (moonSky.sunAltitudeDeg > 0) {
       if (occ > 0.95) {
         this.terrainLight.color.setHex(0xd93814);
