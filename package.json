@@ -20,7 +20,7 @@
   },
   "dependencies": {
     "astronomy-engine": "^2.1.19",
-    "lunar-javascript": "^1.7.7",
+    "lunar-javascript": "^1.7.9",
     "luxon": "^3.5.0",
     "three": "^0.170.0",
     "tz-lookup": "^6.1.25"
